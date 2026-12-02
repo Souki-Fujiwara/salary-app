@@ -265,7 +265,33 @@ hr {
     border: 1px solid #334155 !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
-    font-size: 0.85rem !important;
+    font-size: 0.82rem !important;
+}
+
+/* カレンダー直下の月合計バー */
+.cal-month-total {
+    background: linear-gradient(135deg, #151E32 0%, #101624 100%);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 14px;
+    padding: 0.8rem 1.1rem;
+    margin: 0.35rem 0 0.85rem 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.cal-month-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #93C5FD;
+    letter-spacing: 0.02em;
+}
+.cal-month-value {
+    font-size: 1.45rem;
+    font-weight: 800;
+    color: #F8FAFC;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ヒーローサマリーカード */
@@ -444,6 +470,77 @@ hr {
     letter-spacing: -0.02em;
 }
 
+/* 削除ボタン付き履歴アイテム行 */
+.entry-card {
+    background: #121826;
+    border: 1px solid #1E293B;
+    border-radius: 12px;
+    padding: 0.65rem 0.9rem;
+    margin-bottom: 0.4rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.entry-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.entry-title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #F1F5F9;
+}
+.entry-memo {
+    font-size: 0.72rem;
+    color: #8B9BB4;
+}
+.entry-amount {
+    font-size: 0.98rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 日別詳細ポップアップ内カード */
+.detail-box {
+    background: #0F172A;
+    border: 1px solid #1E293B;
+    border-radius: 14px;
+    padding: 0.9rem 1rem;
+    margin-bottom: 0.65rem;
+}
+.detail-box-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 0.25rem;
+}
+.detail-emp {
+    font-size: 0.95rem;
+    font-weight: 800;
+}
+.detail-pay {
+    font-size: 1.15rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.detail-sub {
+    font-size: 0.76rem;
+    color: #94A3B8;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+.detail-total-bar {
+    background: linear-gradient(135deg, #172036 0%, #0F172A 100%);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    border-radius: 14px;
+    padding: 0.85rem 1rem;
+    margin-bottom: 0.85rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+}
+
 /* カレンダーiframeの角丸 */
 iframe[title="streamlit_calendar.calendar"] {
     border-radius: 20px !important;
@@ -451,10 +548,13 @@ iframe[title="streamlit_calendar.calendar"] {
 </style>
 """, unsafe_allow_html=True)
 
-# --- カレンダー専用CSS ---
+# --- カレンダー専用CSS（スマホ長押し時の文字選択防止付き） ---
 CALENDAR_CSS = """
 html, body {
     background-color: #0B0F19 !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -webkit-touch-callout: none !important;
 }
 .fc {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", sans-serif !important;
@@ -464,6 +564,9 @@ html, body {
     border: 1px solid #1E293B !important;
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.38) !important;
     color: #E2E8F0 !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -webkit-touch-callout: none !important;
 }
 .fc-header-toolbar {
     margin-bottom: 14px !important;
@@ -695,6 +798,13 @@ if not df_settings.empty:
         if row["key"] in settings:
             settings[row["key"]] = float(row["value"])
 
+# --- 数値型への安全な変換 ---
+NUM_LOG_COLS = ["sashisu_pay", "sashisu_trans", "kyoshin_pay", "kyoshin_trans", "toshin_pay"]
+for c in NUM_LOG_COLS:
+    df_logs[c] = pd.to_numeric(df_logs[c], errors="coerce").fillna(0)
+df_bonuses["amount"] = pd.to_numeric(df_bonuses["amount"], errors="coerce").fillna(0)
+df_adjs["amount"] = pd.to_numeric(df_adjs["amount"], errors="coerce").fillna(0)
+
 # --- 扶養計算対象期間判定関数 ---
 def is_kyuyo_fuyo_ym(ym_str, target_year):
     """さしす・京進用：前年12月 〜 当年11月（当年1月〜12月振込分）"""
@@ -775,6 +885,107 @@ def calc_sashisu_hours(start_t, end_t, break_min):
 
     return round(normal_min / 60, 2), round(late_min / 60, 2)
 
+# --- 日別の稼ぎ詳細レンダリング ---
+def render_day_detail_content(date_str):
+    matched = df_logs[df_logs["date"].astype(str) == str(date_str)]
+    if matched.empty:
+        st.info(f"{date_str} の勤務データはまだ登録されていません。")
+        return
+
+    r = matched.iloc[0]
+    s_pay = int(float(r["sashisu_pay"] or 0))
+    s_tr = int(float(r["sashisu_trans"] or 0))
+    k_pay = int(float(r["kyoshin_pay"] or 0))
+    k_tr = int(float(r["kyoshin_trans"] or 0))
+    t_pay = int(float(r["toshin_pay"] or 0))
+    total_no_tr = s_pay + k_pay + t_pay
+    total_tr = s_tr + k_tr
+
+    st.markdown(f"""
+<div class="detail-total-bar">
+  <div>
+    <div style="font-size:0.75rem; color:#93C5FD; font-weight:700;">{date_str} 合計（交通費抜）</div>
+    <div style="font-size:0.72rem; color:#8B9BB4; margin-top:2px;">交通費 ¥{total_tr:,}</div>
+  </div>
+  <div style="font-size:1.65rem; font-weight:800; color:#34D399; font-variant-numeric:tabular-nums;">¥{total_no_tr:,}</div>
+</div>
+""", unsafe_allow_html=True)
+
+    has_any = False
+
+    if s_pay > 0:
+        has_any = True
+        st_str = r["sashisu_start"] or ""
+        en_str = r["sashisu_end"] or ""
+        brk = int(float(r["sashisu_break"] or 0))
+        nh = float(r["sashisu_normal_h"] or 0)
+        lh = float(r["sashisu_late_h"] or 0)
+        st.markdown(f"""
+<div class="detail-box" style="border-left:3px solid #FB923C;">
+  <div class="detail-box-head">
+    <span class="detail-emp" style="color:#FB923C;">さしす</span>
+    <span class="detail-pay" style="color:#FDBA74;">¥{s_pay:,}</span>
+  </div>
+  <div class="detail-sub">
+    勤務：{st_str} 〜 {en_str}（休憩 {brk}分）<br>
+    通常 {nh}h ／ 深夜 {lh}h　｜　交通費 ¥{s_tr:,}
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+    if k_pay > 0:
+        has_any = True
+        loc = r["kyoshin_loc"] or ""
+        koma = int(float(r["kyoshin_koma"] or 0))
+        st.markdown(f"""
+<div class="detail-box" style="border-left:3px solid #38BDF8;">
+  <div class="detail-box-head">
+    <span class="detail-emp" style="color:#38BDF8;">京進（{loc}）</span>
+    <span class="detail-pay" style="color:#7DD3FC;">¥{k_pay:,}</span>
+  </div>
+  <div class="detail-sub">
+    コマ数：{koma}コマ　｜　交通費 ¥{k_tr:,}
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+    if t_pay > 0:
+        has_any = True
+        tn = float(r["toshin_normal_k"] or 0)
+        ts = float(r["toshin_short_k"] or 0)
+        te = float(r["toshin_essay_k"] or 0)
+        parts = []
+        if tn > 0:
+            parts.append(f"通常 {tn:g}工数")
+        if ts > 0:
+            parts.append(f"模試・短答 {ts:g}工数")
+        if te > 0:
+            parts.append(f"模試・記述 {te:g}工数")
+        detail_txt = " ／ ".join(parts) if parts else "工数記録"
+        st.markdown(f"""
+<div class="detail-box" style="border-left:3px solid #34D399;">
+  <div class="detail-box-head">
+    <span class="detail-emp" style="color:#34D399;">東進</span>
+    <span class="detail-pay" style="color:#6EE7B7;">¥{t_pay:,}</span>
+  </div>
+  <div class="detail-sub">
+    {detail_txt}
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+    if not has_any:
+        st.info(f"{date_str} の勤務データはありません。")
+
+if hasattr(st, "dialog"):
+    @st.dialog("勤務詳細")
+    def show_day_detail_dialog(date_str):
+        render_day_detail_content(date_str)
+else:
+    def show_day_detail_dialog(date_str):
+        with st.expander(f"{date_str} の勤務詳細", expanded=True):
+            render_day_detail_content(date_str)
+
 # --- 年・月 独立選択ヘルパー ---
 def year_month_selector(prefix_key, label_prefix=""):
     today = datetime.date.today()
@@ -814,6 +1025,8 @@ tab_cal, tab_summary, tab_adj, tab_pdf, tab_settings = st.tabs([
 with tab_cal:
     if "selected_date" not in st.session_state:
         st.session_state["selected_date"] = today_obj.strftime("%Y-%m-%d")
+    if "cal_view_ym" not in st.session_state:
+        st.session_state["cal_view_ym"] = today_obj.strftime("%Y-%m")
 
     events = [
         {
@@ -844,6 +1057,8 @@ with tab_cal:
         "fixedWeekCount": False,
         "contentHeight": "auto",
         "selectable": True,
+        "selectLongPressDelay": 350,
+        "longPressDelay": 350,
     }
     cal_state = calendar(events=events, options=cal_options, custom_css=CALENDAR_CSS, key="shift_calendar")
 
@@ -860,26 +1075,102 @@ with tab_cal:
                 pass
         return s[:10]
 
-    clicked_raw = None
-    cal_event_obj = None
+    # カレンダーの操作イベントを判別（タップ＝入力切替、長押し＝詳細表示、月移動＝月合計更新）
     if isinstance(cal_state, dict):
-        if cal_state.get("dateClick"):
-            cal_event_obj = cal_state["dateClick"]
-            clicked_raw = cal_event_obj.get("dateStr") or cal_event_obj.get("date")
-        elif cal_state.get("select"):
+        cb = cal_state.get("callback", "")
+
+        # 表示中の月を取得（月移動ボタン連動）
+        if cb == "datesSet" and cal_state.get("datesSet"):
+            ds = cal_state["datesSet"]
+            new_view_ym = None
+            view_start = (ds.get("view") or {}).get("currentStart")
+            if view_start:
+                p_vs = parse_cal_date(view_start)
+                if p_vs:
+                    new_view_ym = p_vs[:7]
+            if not new_view_ym:
+                s_raw = parse_cal_date(ds.get("startStr") or ds.get("start"))
+                e_raw = parse_cal_date(ds.get("endStr") or ds.get("end"))
+                if s_raw and e_raw:
+                    try:
+                        d1 = datetime.date.fromisoformat(s_raw)
+                        d2 = datetime.date.fromisoformat(e_raw)
+                        mid = d1 + (d2 - d1) // 2
+                        new_view_ym = mid.strftime("%Y-%m")
+                    except Exception:
+                        pass
+            if new_view_ym and new_view_ym != st.session_state.get("cal_view_ym"):
+                st.session_state["cal_view_ym"] = new_view_ym
+                st.rerun()
+
+        # 日付タップ／長押しの判別
+        clicked_raw = None
+        cal_event_obj = None
+        is_long_press = False
+
+        if cb == "select" and cal_state.get("select"):
             cal_event_obj = cal_state["select"]
             clicked_raw = cal_event_obj.get("startStr") or cal_event_obj.get("start")
-        elif cal_state.get("eventClick"):
+            is_long_press = True
+        elif cb == "dateClick" and cal_state.get("dateClick"):
+            cal_event_obj = cal_state["dateClick"]
+            clicked_raw = cal_event_obj.get("dateStr") or cal_event_obj.get("date")
+        elif cb == "eventClick" and cal_state.get("eventClick"):
             cal_event_obj = cal_state["eventClick"].get("event", {})
             clicked_raw = cal_event_obj.get("startStr") or cal_event_obj.get("start")
+        elif not cb:
+            if cal_state.get("select"):
+                cal_event_obj = cal_state["select"]
+                clicked_raw = cal_event_obj.get("startStr") or cal_event_obj.get("start")
+                is_long_press = True
+            elif cal_state.get("dateClick"):
+                cal_event_obj = cal_state["dateClick"]
+                clicked_raw = cal_event_obj.get("dateStr") or cal_event_obj.get("date")
+            elif cal_state.get("eventClick"):
+                cal_event_obj = cal_state["eventClick"].get("event", {})
+                clicked_raw = cal_event_obj.get("startStr") or cal_event_obj.get("start")
 
-    cal_sig = str(cal_event_obj) if cal_event_obj else ""
-    if cal_sig and cal_sig != st.session_state.get("last_cal_sig"):
-        st.session_state["last_cal_sig"] = cal_sig
-        parsed_date = parse_cal_date(clicked_raw)
-        if parsed_date:
-            st.session_state["selected_date"] = parsed_date
-            st.rerun()
+        cal_sig = f"{cb}:{cal_event_obj}" if cal_event_obj else ""
+        if cal_sig and cal_sig != st.session_state.get("last_cal_sig"):
+            st.session_state["last_cal_sig"] = cal_sig
+            parsed_date = parse_cal_date(clicked_raw)
+            if parsed_date:
+                st.session_state["selected_date"] = parsed_date
+                st.session_state["cal_view_ym"] = parsed_date[:7]
+                if is_long_press:
+                    st.session_state["open_detail_date"] = parsed_date
+                st.rerun()
+
+    # カレンダーの一番下：表示中の月の合計金額（交通費抜き）
+    view_ym = st.session_state["cal_view_ym"]
+    trans_emp_list_cal = ["さしす（交通費）", "京進（交通費）", "東進（交通費）", "交通費"]
+    df_m_logs = df_logs[df_logs["date"].astype(str).str.startswith(view_ym)]
+    df_m_bonus = df_bonuses[df_bonuses["year_month"].astype(str) == view_ym]
+    df_m_pay_adj = df_adjs[
+        (df_adjs["year_month"].astype(str) == view_ym) &
+        (~df_adjs["employer"].isin(trans_emp_list_cal))
+    ]
+    month_total_no_trans = int(
+        df_m_logs["sashisu_pay"].sum()
+        + df_m_logs["kyoshin_pay"].sum()
+        + df_m_logs["toshin_pay"].sum()
+        + df_m_bonus["amount"].sum()
+        + df_m_pay_adj["amount"].sum()
+    )
+    vy, vm = view_ym.split("-")
+    st.markdown(f"""
+<div class="cal-month-total">
+  <span class="cal-month-label">{vy}年{int(vm)}月 合計（交通費抜）</span>
+  <span class="cal-month-value">¥{month_total_no_trans:,}</span>
+</div>
+""", unsafe_allow_html=True)
+
+    st.caption("日付タップで入力欄へ ／ 日付を長押しでその日の稼ぎ詳細を表示")
+
+    # 長押しされた場合は詳細ポップアップを起動
+    if st.session_state.get("open_detail_date"):
+        d_target = st.session_state.pop("open_detail_date")
+        show_day_detail_dialog(d_target)
 
     picked_date = st.date_input(
         "対象日",
@@ -887,6 +1178,7 @@ with tab_cal:
     )
     if picked_date.strftime("%Y-%m-%d") != st.session_state["selected_date"]:
         st.session_state["selected_date"] = picked_date.strftime("%Y-%m-%d")
+        st.session_state["cal_view_ym"] = picked_date.strftime("%Y-%m")
         st.rerun()
 
     sel_date = st.session_state["selected_date"]
@@ -899,8 +1191,10 @@ with tab_cal:
     if row is not None:
         cur_day_sum = int(float(row["sashisu_pay"] or 0) + float(row["kyoshin_pay"] or 0) + float(row["toshin_pay"] or 0))
         cur_day_tr = int(float(row["sashisu_trans"] or 0) + float(row["kyoshin_trans"] or 0))
-        st.markdown(f"""
-<div class="day-pill-bar">
+        bar_col, btn_col = st.columns([4, 1.2], vertical_alignment="center")
+        with bar_col:
+            st.markdown(f"""
+<div class="day-pill-bar" style="margin:0.2rem 0 0.65rem 0;">
   <div class="day-pill-meta">
     <span class="day-pill-date">{sel_date}</span>
     <span class="day-pill-sub">交通費 ¥{cur_day_tr:,}</span>
@@ -908,6 +1202,9 @@ with tab_cal:
   <div class="day-pill-amount">¥{cur_day_sum:,}</div>
 </div>
 """, unsafe_allow_html=True)
+        with btn_col:
+            if st.button("詳細", key="btn_open_day_detail", use_container_width=True):
+                show_day_detail_dialog(sel_date)
     else:
         st.markdown(f'<div class="section-header">{sel_date} の勤務入力</div>', unsafe_allow_html=True)
 
@@ -1004,12 +1301,6 @@ with tab_cal:
 with tab_summary:
     target_year = st.selectbox("対象年（西暦）", year_options, index=default_year_idx, key="sum_year")
     y_str = str(target_year)
-
-    num_cols = ["sashisu_pay", "sashisu_trans", "kyoshin_pay", "kyoshin_trans", "toshin_pay"]
-    for c in num_cols:
-        df_logs[c] = pd.to_numeric(df_logs[c], errors="coerce").fillna(0)
-    df_bonuses["amount"] = pd.to_numeric(df_bonuses["amount"], errors="coerce").fillna(0)
-    df_adjs["amount"] = pd.to_numeric(df_adjs["amount"], errors="coerce").fillna(0)
 
     # さしす・京進（前年12月〜当年11月 稼働分 ＝ 当年1月〜12月振込）
     df_logs_kyuyo = df_logs[df_logs["date"].apply(lambda d: is_kyuyo_fuyo_ym(d, target_year)).astype(bool)].copy()
@@ -1161,7 +1452,7 @@ with tab_summary:
 
     if not df_y_cal.empty or not df_by_cal.empty or not df_ay_cal.empty:
         df_y_cal["ym"] = df_y_cal["date"].astype(str).str.slice(0, 7)
-        m_logs = df_y_cal.groupby("ym")[num_cols].sum().reset_index()
+        m_logs = df_y_cal.groupby("ym")[NUM_LOG_COLS].sum().reset_index()
         m_bonus = df_by_cal.groupby("year_month")["amount"].sum().reset_index().rename(columns={"year_month": "ym", "amount": "特別手当"})
 
         trans_emp_list = ["さしす（交通費）", "京進（交通費）", "東進（交通費）", "交通費"]
@@ -1188,7 +1479,7 @@ with tab_summary:
         st.info("表示するデータがありません。")
 
 # ==========================================
-# タブ3：調整・手当
+# タブ3：調整・手当（削除ボタン付き）
 # ==========================================
 with tab_adj:
     st.markdown('<div class="section-header">金額調整</div>', unsafe_allow_html=True)
@@ -1212,8 +1503,28 @@ with tab_adj:
                 st.rerun()
 
     if not df_adjs.empty:
-        disp_adjs = df_adjs.rename(columns={"year_month": "年月", "employer": "項目・勤務先", "amount": "金額", "memo": "メモ"})
-        st.dataframe(disp_adjs, use_container_width=True)
+        st.caption("登録済みの金額調整")
+        for idx, r in df_adjs.iloc[::-1].iterrows():
+            amt_val = int(float(r["amount"] or 0))
+            amt_color = "#34D399" if amt_val >= 0 else "#FB7185"
+            sign = "+" if amt_val > 0 else ""
+            memo_txt = str(r["memo"]) if str(r["memo"]).strip() else "メモなし"
+            c_info, c_del = st.columns([4.5, 1.1], vertical_alignment="center")
+            with c_info:
+                st.markdown(f"""
+<div class="entry-card">
+  <div class="entry-main">
+    <span class="entry-title">{r['year_month']} ｜ {r['employer']}</span>
+    <span class="entry-memo">{memo_txt}</span>
+  </div>
+  <span class="entry-amount" style="color:{amt_color};">{sign}¥{amt_val:,}</span>
+</div>
+""", unsafe_allow_html=True)
+            with c_del:
+                if st.button("削除", key=f"del_adj_{idx}", use_container_width=True):
+                    df_adjs = df_adjs.drop(index=idx).reset_index(drop=True)
+                    save_df("adjustments", df_adjs)
+                    st.rerun()
 
     st.markdown('<div class="section-header">特別手当</div>', unsafe_allow_html=True)
     st.caption("京進の特別手当を登録します（扶養対象額に加算されます）。")
@@ -1231,8 +1542,26 @@ with tab_adj:
                 st.rerun()
 
     if not df_bonuses.empty:
-        disp_bonuses = df_bonuses.rename(columns={"year_month": "年月", "amount": "金額", "memo": "メモ"})
-        st.dataframe(disp_bonuses, use_container_width=True)
+        st.caption("登録済みの特別手当")
+        for idx, r in df_bonuses.iloc[::-1].iterrows():
+            amt_val = int(float(r["amount"] or 0))
+            memo_txt = str(r["memo"]) if str(r["memo"]).strip() else "メモなし"
+            c_info, c_del = st.columns([4.5, 1.1], vertical_alignment="center")
+            with c_info:
+                st.markdown(f"""
+<div class="entry-card">
+  <div class="entry-main">
+    <span class="entry-title">{r['year_month']} ｜ 京進 特別手当</span>
+    <span class="entry-memo">{memo_txt}</span>
+  </div>
+  <span class="entry-amount" style="color:#7DD3FC;">¥{amt_val:,}</span>
+</div>
+""", unsafe_allow_html=True)
+            with c_del:
+                if st.button("削除", key=f"del_bonus_{idx}", use_container_width=True):
+                    df_bonuses = df_bonuses.drop(index=idx).reset_index(drop=True)
+                    save_df("bonuses", df_bonuses)
+                    st.rerun()
 
 # ==========================================
 # タブ4：給料明細
